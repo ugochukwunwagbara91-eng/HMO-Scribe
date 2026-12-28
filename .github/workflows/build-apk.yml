@@ -8,6 +8,10 @@ on:
 permissions:
   contents: write
 
+env:
+  ANDROID_HOME: /usr/local/lib/android/sdk
+  ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+
 jobs:
   build-and-release:
     runs-on: ubuntu-latest
@@ -22,11 +26,30 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Configure preinstalled Android SDK (API 35)
+        run: |
+          SDK_DIR="${ANDROID_HOME}"
+          SDKMANAGER=$(find "$SDK_DIR/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1)
+          if [ -z "$SDKMANAGER" ]; then
+            SDKMANAGER="$SDK_DIR/tools/bin/sdkmanager"
+          fi
+          echo "Using sdkmanager: $SDKMANAGER"
 
-      - name: Install Android 15 (SDK 35) platform & build-tools
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+
+          if [ ! -d "$SDK_DIR/platforms/android-35" ]; then
+            echo "Installing platforms;android-35..."
+            yes | "$SDKMANAGER" "platforms;android-35"
+          else
+            echo "platforms;android-35 already installed."
+          fi
+
+          if [ ! -d "$SDK_DIR/build-tools/35.0.0" ]; then
+            echo "Installing build-tools;35.0.0..."
+            yes | "$SDKMANAGER" "build-tools;35.0.0"
+          else
+            echo "build-tools;35.0.0 already installed."
+          fi
 
       - name: Ensure debug keystore exists
         run: |
@@ -108,6 +131,7 @@ jobs:
           make_latest: "true"
           body: |
             Automated verified Android build for **HMO Scribe** (`com.hmoscribe.app`).
+            - Built with JDK 17, `compileSdk 35`, `targetSdk 35`, `minSdk 24`.
             - Both APKs are zipaligned (`resources.arsc` uncompressed & aligned) and signed with **V1 + V2 + V3** using the debug key for direct phone installation.
             - Verified with `zipalign -c -p 4`, `aapt2 dump badging`, and `apksigner verify --verbose`.
             - **Install `hmo-scribe-release.apk` first** on your phone (or `app-debug.apk` for testing).
