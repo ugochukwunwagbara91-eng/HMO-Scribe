@@ -1,0 +1,6 @@
+{
+  "name": "HMO Scribe",
+  "description": "Offline-first Nigerian hospital HMO authorization scribe, handwriting interpreter, tariff matcher, visit log, claims ledger, and month-end reminder manager.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

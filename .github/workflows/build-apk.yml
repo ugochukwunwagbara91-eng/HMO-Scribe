@@ -1,0 +1,118 @@
+name: Build & Verify HMO Scribe APKs
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android 15 (SDK 35) platform & build-tools
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Ensure debug keystore exists
+        run: |
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=HMO Scribe Debug,O=HMO Scribe,C=NG"
+          fi
+
+      - name: Grant Gradle execute permission
+        run: chmod +x ./gradlew || true
+
+      - name: Build Universal Debug APK
+        run: ./gradlew :app:assembleDebug --no-daemon
+
+      - name: Prepare, Align & Sign BOTH APKs (V1 + V2 + V3)
+        run: |
+          BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.0"
+          mkdir -p out_apks
+
+          RAW_DEBUG="app/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -f "$RAW_DEBUG" ]; then
+            echo "ERROR: Expected APK not found at $RAW_DEBUG"
+            exit 1
+          fi
+
+          # Zipalign with page-aligned uncompressed resources.arsc (-p -f 4)
+          "$BUILD_TOOLS/zipalign" -p -f -v 4 "$RAW_DEBUG" out_apks/app-debug-aligned.apk
+          "$BUILD_TOOLS/zipalign" -p -f -v 4 "$RAW_DEBUG" out_apks/hmo-scribe-release-aligned.apk
+
+          # Sign both APKs with V1 + V2 + V3 schemes using debug keystore for direct phone install
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks debug.keystore \
+            --ks-pass pass:android \
+            --ks-key-alias androiddebugkey \
+            --key-pass pass:android \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --out out_apks/app-debug.apk \
+            out_apks/app-debug-aligned.apk
+
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks debug.keystore \
+            --ks-pass pass:android \
+            --ks-key-alias androiddebugkey \
+            --key-pass pass:android \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --out out_apks/hmo-scribe-release.apk \
+            out_apks/hmo-scribe-release-aligned.apk
+
+          rm -f out_apks/*-aligned.apk
+
+      - name: Verify APKs with zipalign, aapt2 dump badging & apksigner verify
+        run: |
+          BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.0"
+          for APK in out_apks/app-debug.apk out_apks/hmo-scribe-release.apk; do
+            echo "=== Verifying $APK ==="
+            "$BUILD_TOOLS/zipalign" -c -p 4 "$APK"
+            BADGING=$("$BUILD_TOOLS/aapt2" dump badging "$APK")
+            echo "$BADGING" | head -n 40
+            echo "$BADGING" | grep -q "targetSdkVersion:'35'" || { echo "ERROR: targetSdkVersion is not 35!"; exit 1; }
+            "$BUILD_TOOLS/apksigner" verify --verbose "$APK"
+          done
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: HMO Scribe v1.0.${{ github.run_number }}
+          make_latest: "true"
+          body: |
+            Automated verified Android build for **HMO Scribe** (`com.hmoscribe.app`).
+            - Both APKs are zipaligned (`resources.arsc` uncompressed & aligned) and signed with **V1 + V2 + V3** using the debug key for direct phone installation.
+            - Verified with `zipalign -c -p 4`, `aapt2 dump badging`, and `apksigner verify --verbose`.
+            - **Install `hmo-scribe-release.apk` first** on your phone (or `app-debug.apk` for testing).
+          files: |
+            out_apks/app-debug.apk
+            out_apks/hmo-scribe-release.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

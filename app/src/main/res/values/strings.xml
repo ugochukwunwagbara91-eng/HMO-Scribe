@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">HMO Scribe</string>
+    <string name="notification_channel_claims_name">HMO Claims Reminders</string>
+    <string name="notification_channel_claims_desc">Month-end claim preparation, submission checks, expected payment dates, and weekly overdue follow-ups.</string>
+</resources>
